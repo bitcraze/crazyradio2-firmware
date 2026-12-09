@@ -80,6 +80,30 @@ static struct {
     .sniffer_mode = false,
 };
 
+// Datarate values used by the USB protocol (SET_DATA_RATE and inline mode header)
+#define USB_DATARATE_250K 0
+#define USB_DATARATE_1M   1
+#define USB_DATARATE_2M   2
+
+static bool datarate_is_valid(uint8_t datarate)
+{
+    // 250K is not supported by Crazyradio 2.0
+    return datarate == USB_DATARATE_1M || datarate == USB_DATARATE_2M;
+}
+
+// Set the radio datarate from a USB protocol datarate value
+// Unsupported values are stored so that packets are rejected as invalid settings,
+// the radio bitrate is then left unchanged.
+static void set_datarate(uint8_t datarate)
+{
+    if (datarate == USB_DATARATE_1M) {
+        esb_set_bitrate(radioBitrate1M);
+    } else if (datarate == USB_DATARATE_2M) {
+        esb_set_bitrate(radioBitrate2M);
+    }
+    state.datarate = datarate;
+}
+
 // Inline mode out header
 typedef struct {
     uint8_t length;        // Full length including this header
@@ -478,8 +502,7 @@ static void usb_thread(void *, void *, void *) {
                 inline_mode_out_header *header = (inline_mode_out_header *)command.data.payload;
                 state.channel = header->channel;
                 esb_set_channel(state.channel);
-                state.datarate = header->datarate;
-                esb_set_bitrate(state.datarate);
+                set_datarate(header->datarate);
                 state.ack_enabled = header->ack_enabled;
                 esb_set_ack_enabled(state.ack_enabled);
                 esb_set_address(header->address);
@@ -492,7 +515,7 @@ static void usb_thread(void *, void *, void *) {
                 packet.length = payload_length;
 
                 LOG_ERR("Inline mode packet: chan %d, dr %d, ack %d, addr %02x%02x%02x%02x%02x, len %d", state.channel, state.datarate, state.ack_enabled, header->address[0], header->address[1], header->address[2], header->address[3], header->address[4], payload_length);
-            } else if (state.datarate != 0 && state.channel <= 100 && !state.ack_enabled && command.data.length > 32) {
+            } else if (datarate_is_valid(state.datarate) && state.channel <= 100 && !state.ack_enabled && command.data.length > 32) {
                 // If we are not receiving ack (ie. broadcast) and the received data is > 32 bytes,
                 // this means that the buffer actually contains 2 packets to send
                 // Send the first one right away
@@ -512,7 +535,7 @@ static void usb_thread(void *, void *, void *) {
                 packet.length = command.data.length;
             }
             
-            if (state.datarate != 0 && state.channel <= 100) {
+            if (datarate_is_valid(state.datarate) && state.channel <= 100) {
                 
                 // Send the packet
                 bool acked = esb_send_packet(&packet, &ack, &rssi, &arc_counter);
@@ -535,7 +558,7 @@ static void usb_thread(void *, void *, void *) {
                     usb_header->length = ack.length + sizeof(inline_mode_in_header);
                     usb_header->ack_received = acked ? 1 : 0;
                     if (state.ack_enabled) usb_header->rssi_lt_64dbm = (rssi < 64) ? 1 : 0;
-                    usb_header->invalid_settings = (state.datarate == 0 || state.channel > 100) ? 1 : 0;
+                    usb_header->invalid_settings = (!datarate_is_valid(state.datarate) || state.channel > 100) ? 1 : 0;
                     if (state.ack_enabled) usb_header->arc_counter = arc_counter & 0x0f;
 
                     // Shift the ack data
@@ -553,7 +576,7 @@ static void usb_thread(void *, void *, void *) {
                     usb_header->length = ack.length + sizeof(inline_rssi_mode_in_header);
                     usb_header->ack_received = acked ? 1 : 0;
                     if (state.ack_enabled) usb_header->rssi_lt_64dbm = (rssi < 64) ? 1 : 0;
-                    usb_header->invalid_settings = (state.datarate == 0 || state.channel > 100) ? 1 : 0;
+                    usb_header->invalid_settings = (!datarate_is_valid(state.datarate) || state.channel > 100) ? 1 : 0;
                     if (state.ack_enabled) usb_header->arc_counter = arc_counter & 0x0f;
                     usb_header->rssi_dbm = rssi;
 
@@ -683,14 +706,8 @@ static void handle_vendor_command(struct setup_command* setup) {
     } else if (setup->setup_packet.bRequest == SET_DATA_RATE && setup->setup_packet.wLength == 0 && setup->setup_packet.wValue < 3) {
         char* datarates[] = {"250K", "1M", "2M"};
         LOG_DBG("Setting radio datarate to %s", datarates[setup->setup_packet.wValue]);
-        uint32_t datarate = setup->setup_packet.wValue;
-        if (datarate == 1) {
-            esb_set_bitrate(radioBitrate1M);
-        } else if (datarate == 2) {
-            esb_set_bitrate(radioBitrate2M);
-        }
         // If 250K is selected, packets will be ignored (ie. virtually not acked)
-        state.datarate = datarate;
+        set_datarate(setup->setup_packet.wValue);
         // Reset inline mode
         state.inline_mode = false;
     } else if (setup->setup_packet.bRequest == SET_RADIO_POWER && setup->setup_packet.wLength == 0) {
