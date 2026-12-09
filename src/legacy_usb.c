@@ -514,7 +514,7 @@ static void usb_thread(void *, void *, void *) {
                 memcpy(packet.data, &command.data.payload[sizeof(inline_mode_out_header)], payload_length);
                 packet.length = payload_length;
 
-                LOG_ERR("Inline mode packet: chan %d, dr %d, ack %d, addr %02x%02x%02x%02x%02x, len %d", state.channel, state.datarate, state.ack_enabled, header->address[0], header->address[1], header->address[2], header->address[3], header->address[4], payload_length);
+                LOG_DBG("Inline mode packet: chan %d, dr %d, ack %d, addr %02x%02x%02x%02x%02x, len %d", state.channel, state.datarate, state.ack_enabled, header->address[0], header->address[1], header->address[2], header->address[3], header->address[4], payload_length);
             } else if (datarate_is_valid(state.datarate) && state.channel <= 100 && !state.ack_enabled && command.data.length > 32) {
                 // If we are not receiving ack (ie. broadcast) and the received data is > 32 bytes,
                 // this means that the buffer actually contains 2 packets to send
