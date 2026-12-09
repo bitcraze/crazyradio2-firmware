@@ -434,6 +434,9 @@ void esb_set_bitrate(esbBitrate_t bitrate)
         case radioBitrate2M:
             current_normal_radio_mode = NRF_RADIO_MODE_NRF_2MBIT;
             break;
+        default:
+            LOG_ERR("Unsupported bitrate %d, keeping current bitrate", bitrate);
+            break;
     }
     if (test_mode == esbTestModeIdle) {
         nrf_radio_mode_set(NRF_RADIO, current_normal_radio_mode);
