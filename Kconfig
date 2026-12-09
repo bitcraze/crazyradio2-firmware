@@ -6,6 +6,26 @@ config ESB_ACK_LOSS_PERCENT
    range 0 100
    default 0
 
+config RADIO_CERTIFIED_LIMITS
+   bool "Limit the radio output power to the certified configuration"
+   default y
+   help
+     Cap the nRF52840 TX power, before the PA, to -20dBm. This is the setting
+     used for the radio certification. The PA gain is not limited: the
+     certification was done at the maximum PA gain.
+     Without this option, the nRF TX power defaults to 0dBm and can be set up
+     to +8dBm with the test-mode USB command.
+     Only disable it for lab builds.
+
+config RADIO_CHANNEL_LIMIT
+   bool "Limit the radio channels to 0-80 (2400-2480MHz)"
+   default y
+   help
+     Channels above 80 are accepted but no packet is sent on them, so the
+     communication appears to be lost. Channels above 83 are outside of the
+     2.4GHz ISM band.
+     Without this option, channels up to 100 (2500MHz) are used.
+
 config TARGET_UF2_BOOTLOADER
    bool "Build U2F file and set proper linker setting to work with the UF2 bootloader"
    default false
