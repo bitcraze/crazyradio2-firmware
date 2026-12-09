@@ -46,7 +46,17 @@ static K_MUTEX_DEFINE(radio_busy);
 static K_SEM_DEFINE(radioXferDone, 0, 1);
 
 #define ESB_DEFAULT_CHANNEL 42
+#if defined(CONFIG_RADIO_CERTIFIED_LIMITS)
+// Certified configuration: nRF TX power, before the PA, capped to -20dBm
+#define ESB_DEFAULT_NRF_TX_POWER ((uint8_t)NRF_RADIO_TXPOWER_NEG20DBM)
+#define ESB_MAX_NRF_TX_POWER_DBM (-20)
+#else
 #define ESB_DEFAULT_NRF_TX_POWER ((uint8_t)NRF_RADIO_TXPOWER_0DBM)
+#define ESB_MAX_NRF_TX_POWER_DBM (8)
+#endif
+
+// The TXPOWER register value is the output power in dBm, as a signed 8 bit value
+BUILD_ASSERT((int8_t)NRF_RADIO_TXPOWER_NEG20DBM == -20, "Unexpected TXPOWER encoding");
 
 static esbTestMode_t test_mode = esbTestModeIdle;
 static uint8_t test_tx_packet[64];
@@ -274,6 +284,10 @@ void esb_set_ack_enabled(bool enabled) {
 
 bool esb_is_valid_nrf_tx_power(uint8_t raw_power)
 {
+    if ((int8_t)raw_power > ESB_MAX_NRF_TX_POWER_DBM) {
+        return false;
+    }
+
 #if defined(RADIO_TXPOWER_TXPOWER_Neg40dBm)
     if (raw_power == (uint8_t)NRF_RADIO_TXPOWER_NEG40DBM) {
         return true;
@@ -371,7 +385,7 @@ bool esb_set_test_mode(esbTestMode_t mode)
         test_mode_stop_locked();
     }
     test_mode = mode;
-    if (mode != esbTestModeIdle && current_channel <= 100) {
+    if (mode != esbTestModeIdle && current_channel <= ESB_MAX_CHANNEL) {
         test_mode_start_locked();
     }
     k_mutex_unlock(&radio_busy);
@@ -411,7 +425,7 @@ bool esb_set_test_pa_power(uint8_t power)
 void esb_set_channel(uint16_t channel)
 {
     k_mutex_lock(&radio_busy, K_FOREVER);
-    if (channel <= 100) {
+    if (channel <= ESB_MAX_CHANNEL) {
         current_channel = channel;
         if (test_mode != esbTestModeIdle) {
             test_mode_restart_locked();
@@ -698,7 +712,7 @@ static void test_mode_start_locked(void)
     nrf_radio_event_clear(NRF_RADIO, NRF_RADIO_EVENT_READY);
     nrf_radio_event_clear(NRF_RADIO, NRF_RADIO_EVENT_END);
 
-    if (current_channel <= 100) {
+    if (current_channel <= ESB_MAX_CHANNEL) {
         nrf_radio_frequency_set(NRF_RADIO, 2400 + current_channel);
     }
     nrf_radio_txpower_set(NRF_RADIO, (nrf_radio_txpower_t)current_nrf_tx_power);
@@ -741,7 +755,7 @@ static void test_mode_restart_locked(void)
 
     test_mode_stop_locked();
     test_mode = mode;
-    if (current_channel <= 100) {
+    if (current_channel <= ESB_MAX_CHANNEL) {
         test_mode_start_locked();
     }
 }

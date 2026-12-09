@@ -104,6 +104,12 @@ static void set_datarate(uint8_t datarate)
     state.datarate = datarate;
 }
 
+// Packets are only sent when the current datarate and channel are supported
+static bool radio_settings_valid(void)
+{
+    return datarate_is_valid(state.datarate) && state.channel <= ESB_MAX_CHANNEL;
+}
+
 // Inline mode out header
 typedef struct {
     uint8_t length;        // Full length including this header
@@ -272,14 +278,15 @@ static struct usb_ep_cfg_data ep_cfg[] = {
 #define INLINE_MODE_ON 1
 #define INLINE_MODE_ON_WITH_RSSI 2
 
-// nRF24 power mapping
-// Those number are currently placeholder
-// Todo: use hardware test results to set approximate values there
+// SET_RADIO_POWER mapping, from the Crazyradio PA nRF24 power settings to the nRF21540 PA TX gain
+// The nRF TX power is fixed (-20dBm with CONFIG_RADIO_CERTIFIED_LIMITS), so the
+// output power is only set by the PA gain. The highest setting is the certified configuration,
+// lower settings reduce the output power. Their absolute output power has not been measured.
 static uint8_t power_mapping[] = {
-    1,   // -18dBm ->  2dBm for CRPA
-    10,  // -12dBm ->  8dBm for CRPA
-    20,  // -6dBm  -> 12dBm for CRPA
-    31,  //  0dBm  -> 20dBm for CRPA
+    1,   // -18dBm
+    10,  // -12dBm
+    20,  // -6dBm
+    31,  //  0dBm, maximum PA gain
 };
 
 static int crazyradio_vendor_handler(struct usb_setup_packet *setup,
@@ -515,7 +522,7 @@ static void usb_thread(void *, void *, void *) {
                 packet.length = payload_length;
 
                 LOG_DBG("Inline mode packet: chan %d, dr %d, ack %d, addr %02x%02x%02x%02x%02x, len %d", state.channel, state.datarate, state.ack_enabled, header->address[0], header->address[1], header->address[2], header->address[3], header->address[4], payload_length);
-            } else if (datarate_is_valid(state.datarate) && state.channel <= 100 && !state.ack_enabled && command.data.length > 32) {
+            } else if (radio_settings_valid() && !state.ack_enabled && command.data.length > 32) {
                 // If we are not receiving ack (ie. broadcast) and the received data is > 32 bytes,
                 // this means that the buffer actually contains 2 packets to send
                 // Send the first one right away
@@ -535,7 +542,7 @@ static void usb_thread(void *, void *, void *) {
                 packet.length = command.data.length;
             }
             
-            if (datarate_is_valid(state.datarate) && state.channel <= 100) {
+            if (radio_settings_valid()) {
                 
                 // Send the packet
                 bool acked = esb_send_packet(&packet, &ack, &rssi, &arc_counter);
@@ -558,7 +565,7 @@ static void usb_thread(void *, void *, void *) {
                     usb_header->length = ack.length + sizeof(inline_mode_in_header);
                     usb_header->ack_received = acked ? 1 : 0;
                     if (state.ack_enabled) usb_header->rssi_lt_64dbm = (rssi < 64) ? 1 : 0;
-                    usb_header->invalid_settings = (!datarate_is_valid(state.datarate) || state.channel > 100) ? 1 : 0;
+                    usb_header->invalid_settings = radio_settings_valid() ? 0 : 1;
                     if (state.ack_enabled) usb_header->arc_counter = arc_counter & 0x0f;
 
                     // Shift the ack data
@@ -576,7 +583,7 @@ static void usb_thread(void *, void *, void *) {
                     usb_header->length = ack.length + sizeof(inline_rssi_mode_in_header);
                     usb_header->ack_received = acked ? 1 : 0;
                     if (state.ack_enabled) usb_header->rssi_lt_64dbm = (rssi < 64) ? 1 : 0;
-                    usb_header->invalid_settings = (!datarate_is_valid(state.datarate) || state.channel > 100) ? 1 : 0;
+                    usb_header->invalid_settings = radio_settings_valid() ? 0 : 1;
                     if (state.ack_enabled) usb_header->arc_counter = arc_counter & 0x0f;
                     usb_header->rssi_dbm = rssi;
 
@@ -675,6 +682,11 @@ static void fw_scan(uint8_t start, uint8_t stop, char* data, int data_length) {
     memcpy(packet.data, data, data_length);
     packet.length = data_length;
 
+    // Channels above ESB_MAX_CHANNEL are not scanned: esb_set_channel() ignores them
+    if (stop > ESB_MAX_CHANNEL) {
+        stop = ESB_MAX_CHANNEL;
+    }
+
     for (int channel = start; channel <= stop; channel++) {
         esb_set_channel(channel);
         if (esb_send_packet(&packet, &ack, &rssi, &retry)) {
@@ -694,7 +706,7 @@ static void handle_vendor_command(struct setup_command* setup) {
         LOG_DBG("Setting radio channel %d", setup->setup_packet.wValue);
         uint16_t channel = setup->setup_packet.wValue;
         esb_set_channel(channel);
-        // If channel >100 used, packets will be ignored (ie. virtually not acked)
+        // If channel >ESB_MAX_CHANNEL used, packets will be ignored (ie. virtually not acked)
         state.channel = channel;
         // Reset inline mode
         state.inline_mode = false;

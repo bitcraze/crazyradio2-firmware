@@ -111,6 +111,11 @@ The nRF24LU1 chip provides 126 Channels of 1MHz from 2400MHz to 2525MHz.
 The channel parameter shall be between 0 and 125 (if not, the command
 will be ignored).
 
+On Crazyradio 2.0 the usable channels are 0 to 80 (2400MHz to 2480MHz).
+A higher channel is accepted but no packet is sent, so packets are never
+acknowledged. In inline mode, the invalid settings flag is set.
+See [Crazyradio 2.0 radio limits](#crazyradio-20-radio-limits).
+
 The radio channel is set as soon as the USB setup transaction is
 completed, which takes about 1ms. The new frequency is going to be used
 for the following transferred packets. The default value for the radio
@@ -169,12 +174,18 @@ Possible values for the data rate:
 
 Sets the radio amplifier output power. Possible values:
 
-|  Value  | Power|
-|  -------|  --------|
-|  0      | -18dBm |
-|  1      | -12dBm |
-|  2      | -6dBm |
-|  3      | 0dBm |
+|  Value  | Power (Crazyradio PA nRF24 setting) | Crazyradio 2.0 nRF21540 PA gain |
+|  -------|  --------| -------- |
+|  0      | -18dBm | 1 |
+|  1      | -12dBm | 10 |
+|  2      | -6dBm | 20 |
+|  3      | 0dBm | 31 (maximum) |
+
+On Crazyradio 2.0 the nRF52840 TX power is fixed (-20dBm, see
+[Crazyradio 2.0 radio limits](#crazyradio-20-radio-limits)) and this
+setting only changes the PA gain. Value 3 is the certified configuration,
+lower values reduce the output power. The output power of the lower
+values has not been measured.
 
 ### Configure auto retry (ARD/ARC)
 
@@ -266,7 +277,8 @@ This function is implemented in Crazyradio version 0.5 and over.
 Scan a range of channels and compile a list of channel from which an ACK
 has been received. The command START\_SCAN\_CHANNELS should be executed
 first with start being the first scanned channel and stop the last one.
-Those should be within 0 to 125. The data is the packet payload sent on
+Those should be within 0 to 125. Crazyradio 2.0 does not scan channels
+above 80. The data is the packet payload sent on
 each channel, it should be at least one byte long.
 
 All parameters, except the channel, are used unmodified during the scan.
@@ -319,7 +331,7 @@ When enabled, the data format on the OUT endpoint becomes:
 | ------------- | -------------- | ----------------------------------------- |
 | 0             | 1              | Total length (including this header)      |
 | 1             | 1              | Datarate (bits 0-1: 0=250kbps, 1=1Mbps, 2=2Mbps)<br>Ack enabled (bit 4: 0=disabled, 1=enabled) |
-| 2             | 1              | Radio channel (0-100)                     |
+| 2             | 1              | Radio channel (0-80)                      |
 | 3-7           | 5              | Radio address (5 bytes)                   |
 | 8+            | 0-32           | Radio packet payload                      |
 
@@ -348,7 +360,7 @@ After sending a packet in inline mode with RSSI, the response format on the IN e
 
 Invalid settings that are not handled by Crazyradio 2 (causing invalid_settings flag to be set):
 - Datarate value of 0 (250kbps is not handled by Crazyradio 2.0)
-- Channel value greater than 100
+- Channel value greater than 80
 
 The settings are applied in the same way as if they were set using setup commands:
 they replace any other settings that have been made before and will stick to be
@@ -476,6 +488,19 @@ Both case will look the same on the PC side: the packet is reported as not acked
 
 ---
 
+### Crazyradio 2.0 radio limits
+
+The Crazyradio 2.0 firmware limits the radio to its certified configuration.
+Each limit is a Kconfig option, enabled by default:
+
+| Kconfig option | Limit | Without the option |
+| -------------- | ----- | ------------------ |
+| `CONFIG_RADIO_CERTIFIED_LIMITS` | nRF52840 TX power (before the PA) is -20dBm, SET\_TEST\_NRF\_TX\_POWER only accepts -20dBm and -40dBm | nRF52840 TX power is 0dBm by default, up to +8dBm |
+| `CONFIG_RADIO_CHANNEL_LIMIT` | Channels 0 to 80 (2400MHz to 2480MHz) | Channels 0 to 100 (2400MHz to 2500MHz) |
+
+The PA gain is not limited: the certification was done at the maximum PA gain.
+Disabling these options is only intended for lab builds.
+
 ### Radio TEST controls
 
 The TEST requests are intended for radio test and measurement workflows.
@@ -509,8 +534,9 @@ Invalid modes stall the USB setup request.
 |  0x40           | SET\_TEST\_NRF\_TX\_POWER (0x32)    | Raw TXPOWER | Zero    | Zero     | None  |
 
 The wValue is the raw nRF52840 RADIO.TXPOWER register value. Accepted
-values include 0xD8, 0xEC, 0xF0, 0xF4, 0xF8, 0xFC, 0x00, and 0x02 through
-0x08 when supported. Invalid values stall the USB setup request. This setting
+values are 0xD8 (-40dBm) and 0xEC (-20dBm). Firmware built without
+`CONFIG_RADIO_CERTIFIED_LIMITS` also accepts 0xF0, 0xF4, 0xF8, 0xFC, 0x00,
+and 0x02 through 0x08. Invalid values stall the USB setup request. This setting
 also affects normal packet transmission until changed again.
 
 **SET\_TEST\_PA\_POWER:**

@@ -27,6 +27,14 @@
 
 #define ESB_MAX_PAYLOAD_LENGTH 63
 
+// Highest usable radio channel (2400MHz + ESB_MAX_CHANNEL). Higher channels are
+// accepted but no packet is sent, so communication appears to be lost.
+#if defined(CONFIG_RADIO_CHANNEL_LIMIT)
+#define ESB_MAX_CHANNEL 80
+#else
+#define ESB_MAX_CHANNEL 100
+#endif
+
 typedef enum {
     esbTestModeIdle = 0,
     esbTestModeUnmodulatedCarrier = 1,
@@ -56,7 +64,7 @@ void esb_deinit();
  * 
  * The radio frequency will be 2400MHz + \p channel
  * 
- * @param channel A channel from 0 to 100
+ * @param channel A channel from 0 to ESB_MAX_CHANNEL. Higher channels are ignored.
  */
 void esb_set_channel(uint16_t channel);
 
